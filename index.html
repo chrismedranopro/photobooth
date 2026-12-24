@@ -1,0 +1,685 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Photo Booth</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Photo Booth">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0b4a50">
+<style>
+:root {
+  --curtain: #0f5e63;          /* changed from Settings > Booth colour */
+  --marigold: #ffc43a;
+  --ink: #10292c;
+  --mist: #e6eeee;
+  --line: #bfcfcf;
+  --alert: #a3162e;
+  --font: ui-rounded, "SF Pro Rounded", -apple-system, system-ui, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; -webkit-tap-highlight-color: transparent; }
+[hidden] { display: none !important; }
+html, body { height: 100%; overflow: hidden; overscroll-behavior: none; background: #000; }
+body {
+  font: 500 17px/1.4 var(--font); color: var(--ink);
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+  touch-action: manipulation;
+}
+button, input, select { font: inherit; color: inherit; }
+button { border: 0; cursor: pointer; touch-action: manipulation; }
+button:disabled { opacity: .5; }
+:focus-visible { outline: 4px solid var(--marigold); outline-offset: 3px; }
+.screen { position: fixed; inset: 0; }
+
+/* The curtain: used wherever the live camera is not on show */
+.curtain {
+  background:
+    linear-gradient(rgba(0,0,0,.05), rgba(0,0,0,.4)),
+    repeating-linear-gradient(90deg,
+      rgba(0,0,0,.34) 0, rgba(0,0,0,0) 26px, rgba(255,255,255,.12) 46px,
+      rgba(0,0,0,0) 64px, rgba(0,0,0,.34) 92px),
+    var(--curtain);
+}
+
+/* ---------- Booth (live camera) ---------- */
+#booth { overflow: hidden; background: #000; }
+#video { position: absolute; transform: scaleX(-1); max-width: none; }
+#frame { position: absolute; box-shadow: 0 0 0 200vmax rgba(0,0,0,.62); }
+#overlayView { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+#count {
+  position: absolute; left: 0; right: 0; top: calc(2% + env(safe-area-inset-top)); text-align: center;
+  font-size: 24vmin; font-weight: 800; line-height: 1; color: #fff;
+  text-shadow: 0 4px 30px rgba(0,0,0,.55); pointer-events: none;
+}
+#count.tick { animation: tick .9s ease-out both; }
+@keyframes tick { from { transform: scale(1.35); opacity: .2 } 25% { transform: scale(1); opacity: 1 } }
+.dock {
+  position: absolute; left: 0; right: 0; bottom: calc(28px + env(safe-area-inset-bottom));
+  display: flex; flex-direction: column; align-items: center; gap: 16px; pointer-events: none;
+}
+.dock > * { pointer-events: auto; }
+#startBtn {
+  background: var(--marigold); color: var(--ink); font-size: 34px; font-weight: 800;
+  padding: 24px 60px; border-radius: 99px; box-shadow: 0 8px 0 #b98307, 0 16px 30px rgba(0,0,0,.4);
+}
+#startBtn:active { transform: translateY(6px); box-shadow: 0 2px 0 #b98307, 0 6px 14px rgba(0,0,0,.4); }
+#caption { color: #fff; font-size: 22px; font-weight: 700; text-shadow: 0 1px 8px #000; }
+#thumbs { display: flex; gap: 10px; }
+#thumbs > div { width: 84px; height: 84px; border: 3px solid rgba(255,255,255,.6); overflow: hidden; background: rgba(0,0,0,.45); }
+#thumbs > .now { border-color: var(--marigold); }
+#thumbs canvas { width: 100%; height: 100%; object-fit: cover; display: block; }
+.quiet { background: rgba(0,0,0,.5); color: #fff; border-radius: 99px; padding: 12px 24px; min-height: 48px; }
+#gear {
+  position: absolute; z-index: 3; top: calc(14px + env(safe-area-inset-top)); right: calc(14px + env(safe-area-inset-right));
+  width: 52px; height: 52px; border-radius: 50%; background: rgba(0,0,0,.35); color: #fff; opacity: .6;
+  display: grid; place-items: center;
+}
+#flash { position: fixed; inset: 0; z-index: 20; background: #fff; opacity: 0; pointer-events: none; transition: opacity .5s ease-out; }
+#flash.on { opacity: 1; transition: none; }
+
+/* Camera problem */
+#camError { display: grid; place-items: center; padding: 24px; z-index: 2; }
+#camError > div { background: #fff; padding: 36px; max-width: 540px; border-radius: 6px; display: grid; gap: 14px; }
+#camError h1 { font-size: 30px; line-height: 1.2; }
+
+/* ---------- Result ---------- */
+#result { z-index: 5; display: flex; align-items: center; justify-content: center; gap: 6vw; padding: 32px; }
+#resultImg {
+  display: block; height: min(calc(100dvh - 64px), 128vw); aspect-ratio: 2/3; background: #fff;
+  box-shadow: 0 20px 50px rgba(0,0,0,.5); -webkit-touch-callout: default;
+}
+#resultImg.eject { animation: eject 1s cubic-bezier(.2,.7,.2,1) both; }
+@keyframes eject { from { transform: translateY(-110vh) } }
+.actions { display: grid; gap: 20px; width: min(340px, 34vw); }
+.actions button { min-height: 104px; border-radius: 16px; font-size: 28px; font-weight: 800; padding: 12px 18px; }
+#printBtn { background: var(--marigold); }
+#saveBtn { background: #fff; }
+#doneBtn { background: rgba(0,0,0,.4); color: #fff; box-shadow: inset 0 0 0 3px rgba(255,255,255,.75); }
+@media (orientation: portrait) {
+  #result { flex-direction: column; gap: 32px; }
+  #resultImg { height: auto; width: min(80vw, calc((100dvh - 230px) * .6667)); }
+  .actions { grid-template-columns: repeat(3, 1fr); width: 100%; max-width: 760px; }
+}
+
+/* ---------- PIN ---------- */
+#pin { z-index: 10; display: grid; place-items: center; }
+#pin > div { background: #fff; padding: 30px; border-radius: 6px; text-align: center; }
+#pin h2 { font-size: 24px; }
+#pinDots { height: 48px; font-size: 34px; letter-spacing: 12px; padding-left: 12px; }
+#pinPad { display: grid; grid-template-columns: repeat(3, 88px); gap: 12px; }
+#pinPad button { height: 72px; border-radius: 12px; background: var(--mist); font-size: 26px; font-weight: 700; }
+#pinPad .word { font-size: 17px; }
+.shake { animation: shake .35s; }
+@keyframes shake { 25% { transform: translateX(-12px) } 75% { transform: translateX(12px) } }
+
+/* ---------- Settings ---------- */
+#settings { z-index: 8; background: var(--mist); display: grid; grid-template-rows: auto 1fr; }
+#settings header {
+  display: flex; align-items: center; justify-content: space-between; background: #fff; border-bottom: 1px solid var(--line);
+  padding: calc(12px + env(safe-area-inset-top)) 24px 12px;
+}
+#settings h1 { font-size: 24px; }
+.cols { display: grid; grid-template-columns: minmax(280px, 40%) 1fr; min-height: 0; }
+.proof { padding: 22px; display: flex; flex-direction: column; align-items: center; gap: 12px; min-height: 0; }
+#proofCv { max-width: 100%; max-height: calc(100dvh - 190px); aspect-ratio: 2/3; background: #fff; box-shadow: 0 6px 20px rgba(16,41,44,.25); touch-action: none; }
+.panel { overflow-y: auto; -webkit-overflow-scrolling: touch; background: #fff; border-left: 1px solid var(--line); padding: 6px 28px 60px; }
+.panel section { padding: 22px 0; border-bottom: 1px solid var(--line); display: grid; gap: 14px; }
+.panel section:last-child { border: 0; }
+.panel h2 { font-size: 20px; }
+.hint { font-size: 15px; color: #47605f; max-width: 62ch; }
+.btn { min-height: 48px; padding: 10px 20px; border-radius: 10px; background: var(--mist); font-weight: 700; }
+.btn.main { background: var(--ink); color: #fff; }
+.btn.danger { background: none; color: var(--alert); padding-inline: 8px; }
+.row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.pick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.pick button { background: var(--mist); border-radius: 10px; padding: 14px 8px; font-weight: 700; display: grid; justify-items: center; gap: 10px; line-height: 1.25; }
+.pick button[aria-pressed=true], .chips button[aria-pressed=true] { background: var(--ink); color: #fff; }
+.pick svg { width: 48px; height: 72px; }
+.chips button { min-width: 48px; min-height: 48px; border-radius: 10px; background: var(--mist); font-weight: 700; padding: 0 16px; }
+.slide { display: grid; grid-template-columns: 62px 48px 1fr 48px 62px; gap: 10px; align-items: center; }
+.slide button { height: 48px; border-radius: 10px; background: var(--mist); font-size: 24px; font-weight: 700; }
+.slide output { text-align: right; font-variant-numeric: tabular-nums; }
+input[type=range] { width: 100%; height: 44px; accent-color: var(--ink); }
+.field { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 48px; }
+.field > span { max-width: 44ch; }
+select, input[type=text] { min-height: 48px; font-size: 17px; border: 1px solid #7d9494; border-radius: 10px; background: #fff; padding: 0 12px; }
+input[type=text] { width: 120px; text-align: center; letter-spacing: 4px; -webkit-user-select: text; user-select: text; }
+input[type=checkbox] { width: 28px; height: 28px; accent-color: var(--ink); flex: none; }
+input[type=color] { width: 72px; height: 48px; padding: 2px; border: 1px solid #7d9494; border-radius: 10px; background: #fff; }
+
+#toast {
+  position: fixed; z-index: 30; left: 50%; bottom: 36px; transform: translateX(-50%); width: max-content; max-width: min(640px, 90vw);
+  background: var(--ink); color: #fff; padding: 16px 24px; border-radius: 12px; box-shadow: 0 8px 30px rgba(0,0,0,.4);
+}
+
+/* Kept off-screen (not display:none) so the picture is decoded and ready to print */
+#sheet { position: fixed; left: -5000px; top: 0; width: 400px; height: 600px; overflow: hidden; }
+#sheetImg { display: block; width: 100%; height: 100%; object-fit: cover; transform: scale(var(--print-zoom, 1)); }
+
+@media (prefers-reduced-motion: reduce) {
+  #count.tick, #resultImg.eject, .shake { animation: none; }
+}
+
+/* ---------- PRINT: only the finished picture, edge to edge, one page ---------- */
+@page { size: 4in 6in; margin: 0; }
+@media print {
+  html, body {
+    width: 100% !important; height: auto !important; min-height: 0 !important;
+    margin: 0 !important; padding: 0 !important; overflow: visible !important; background: #fff !important;
+  }
+  body > *:not(#sheet) { display: none !important; }
+  /* Sized from the page WIDTH: Safari resolves vh against the iPad screen when printing.
+     The height is a hair (0.2%) under the page so rounding can never spill to a 2nd sheet. */
+  #sheet {
+    position: relative !important; left: 0 !important; width: 100% !important; height: auto !important;
+    aspect-ratio: var(--sheet-ratio, 1000 / 1497); overflow: hidden !important;
+    break-inside: avoid; break-after: avoid;
+  }
+  #sheetImg {
+    position: absolute; inset: 0; width: 100% !important; height: 100% !important;
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  }
+}
+</style>
+<style id="pageRule"></style>
+</head>
+<body>
+
+<main id="booth" class="screen">
+  <video id="video" playsinline muted autoplay></video>
+  <div id="frame"><canvas id="overlayView"></canvas></div>
+  <div id="count" aria-live="assertive" hidden></div>
+  <div class="dock">
+    <div id="thumbs" hidden></div>
+    <p id="caption"></p>
+    <button id="startBtn">Start</button>
+    <button id="cancelBtn" class="quiet" hidden>Cancel</button>
+  </div>
+  <div id="camError" class="screen curtain" hidden>
+    <div>
+      <h1 id="camTitle"></h1>
+      <p id="camText"></p>
+      <button id="camRetry" class="btn main">Turn on camera</button>
+    </div>
+  </div>
+  <button id="gear" aria-label="Settings">
+    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+      <circle cx="12" cy="12" r="3.2"/><circle cx="12" cy="12" r="7"/>
+      <path stroke-width="3" d="M12 1.5V5M12 19v3.500M1.500 12H5M19 12h3.500M4.600 4.600 7 7M17 17l2.400 2.400M4.600 19.400 7 17M17 7l2.400-2.400"/>
+    </svg>
+  </button>
+</main>
+
+<section id="result" class="screen curtain" hidden aria-label="Your photo">
+  <img id="resultImg" alt="Your finished photo booth print">
+  <div class="actions">
+    <button id="printBtn">Print</button>
+    <button id="saveBtn">Save to Photos</button>
+    <button id="doneBtn">Retake / Done</button>
+  </div>
+</section>
+
+<section id="settings" class="screen" hidden aria-label="Settings">
+  <header><h1>Booth settings</h1><button id="closeSettings" class="btn main">Done</button></header>
+  <div class="cols">
+    <div class="proof">
+      <canvas id="proofCv" width="600" height="900"></canvas>
+      <p class="hint">Drag a photo to move it.</p>
+    </div>
+    <div class="panel">
+      <section>
+        <h2>Print layout</h2>
+        <div class="pick" id="layoutPick">
+          <button data-l="A"><svg viewBox="0 0 40 60" aria-hidden="true"><rect width="40" height="60" fill="#fff"/><rect width="40" height="60" fill="#5fa3a6"/></svg>1 large photo</button>
+          <button data-l="B"><svg viewBox="0 0 40 60" aria-hidden="true"><rect width="40" height="60" fill="#fff"/><g fill="#5fa3a6"><rect x="2" y="2" width="17" height="27"/><rect x="21" y="2" width="17" height="27"/><rect x="2" y="31" width="17" height="27"/><rect x="21" y="31" width="17" height="27"/></g></svg>4-photo grid</button>
+          <button data-l="C"><svg viewBox="0 0 40 60" aria-hidden="true"><rect width="40" height="60" fill="#fff"/><g fill="#5fa3a6"><path d="M2 2h16v17H2zM2 21h16v17H2zM2 40h16v17H2zM22 2h16v17H22zM22 21h16v17H22zM22 40h16v17H22z"/></g><path d="M20 0v60" stroke="#10292c" stroke-dasharray="3 2"/></svg>Two 2×6 strips</button>
+        </div>
+      </section>
+      <section>
+        <h2>Template for this layout</h2>
+        <p class="hint" id="tplInfo"></p>
+        <div class="row">
+          <button id="tplPick" class="btn main">Choose PNG</button>
+          <button id="tplRemove" class="btn danger">Remove template</button>
+          <input id="tplFile" type="file" accept="image/png,.png" hidden>
+        </div>
+      </section>
+      <section>
+        <h2>Photo position</h2>
+        <div class="row">
+          <button id="autoFit" class="btn">Fit photos to template windows</button>
+          <button id="resetSlots" class="btn">Reset positions</button>
+        </div>
+        <div class="row chips" id="slotPick"></div>
+        <div id="sliders" style="display:grid;gap:6px"></div>
+        <div class="row"><button id="sameSize" class="btn">Use this size for every photo</button></div>
+        <p class="hint">Measured in print pixels. The full sheet is 1200 × 1800, and each strip is 600 × 1800.</p>
+      </section>
+      <section>
+        <h2>Taking photos</h2>
+        <label class="field"><span>Countdown</span>
+          <select id="setCount"><option value="3">3 seconds</option><option value="5">5 seconds</option><option value="10">10 seconds</option></select></label>
+        <label class="field"><span>Print photos mirrored, exactly as guests see themselves (writing on shirts will be backwards)</span><input type="checkbox" id="setMirror"></label>
+      </section>
+      <section>
+        <h2>Printing</h2>
+        <label class="field"><span>Paper size sent to the printer</span>
+          <select id="setPaper"><option value="4x6">4 × 6 in</option><option value="postcard">Postcard, 100 × 148 mm</option></select></label>
+        <p class="hint">Start with 4 × 6 in. If a second blank page comes out, switch to Postcard.</p>
+        <div class="slide" style="grid-template-columns:62px 48px 1fr 48px 62px"><span>Size</span><button data-z="-0.5" aria-label="Smaller print">−</button><input id="setZoom" type="range" min="90" max="106" step="0.5" aria-label="Print size"><button data-z="0.5" aria-label="Larger print">+</button><output id="zoomOut"></output></div>
+        <p class="hint">Raise it above 100% if you see a white edge. Lower it if the printer trims off too much of your template.</p>
+        <div class="row"><button id="testPrint" class="btn main">Print a test page</button></div>
+      </section>
+      <section>
+        <h2>Booth</h2>
+        <label class="field"><span>Settings PIN, 4 digits (leave empty for no PIN)</span><input id="setPin" type="text" inputmode="numeric" maxlength="4" autocomplete="off"></label>
+        <p class="hint">Write the PIN down. If you lose it, the only way back in is to clear this site's data in Safari, which also removes your templates.</p>
+        <label class="field"><span>Curtain colour</span><input id="setColor" type="color"></label>
+      </section>
+    </div>
+  </div>
+</section>
+
+<section id="pin" class="screen curtain" hidden aria-label="Enter PIN">
+  <div id="pinCard"><h2>Enter PIN</h2><div id="pinDots" aria-live="polite"></div><div id="pinPad"></div></div>
+</section>
+
+<div id="flash"></div>
+<div id="toast" role="status" hidden></div>
+<div id="sheet"><img id="sheetImg" alt=""></div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const W = 1200, H = 1800;                       // 4x6 in at 300 dpi
+
+/* ================= Settings and storage ================= */
+const s = (x, y, w, h) => ({ x, y, w, h });
+const defaultSlots = () => ({
+  A: [s(0, 0, 1200, 1800)],
+  B: [s(40, 40, 550, 850), s(610, 40, 550, 850), s(40, 910, 550, 850), s(610, 910, 550, 850)],
+  C: [s(30, 30, 540, 560), s(30, 620, 540, 560), s(30, 1210, 540, 560)]   // left strip; right strip is a copy
+});
+const cfg = Object.assign(
+  { layout: 'B', count: 3, mirror: false, paper: '4x6', zoom: 100, pin: '', color: '#0f5e63', slots: defaultSlots() },
+  (() => { try { return JSON.parse(localStorage.getItem('booth') || '{}'); } catch { return {}; } })()
+);
+function save() {
+  try { localStorage.setItem('booth', JSON.stringify(cfg)); }
+  catch { toast('Settings could not be saved. Turn off Private Browsing in Safari.'); }
+}
+const slots = () => cfg.slots[cfg.layout];
+const templates = { A: null, B: null, C: null };  // { name, canvas (1200x1800) }
+
+function db() {
+  return new Promise((ok, no) => {
+    const r = indexedDB.open('photobooth', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('templates');
+    r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
+  });
+}
+async function store(mode, fn) {
+  const d = await db();
+  try {
+    return await new Promise((ok, no) => {
+      const t = d.transaction('templates', mode), q = fn(t.objectStore('templates'));
+      t.oncomplete = () => ok(q.result); t.onerror = t.onabort = () => no(t.error);
+    });
+  } finally { d.close(); }
+}
+function loadImage(blob) {
+  return new Promise((ok, no) => {
+    const i = new Image(), u = URL.createObjectURL(blob);
+    i.onload = () => { ok(i); setTimeout(() => URL.revokeObjectURL(u), 2000); };
+    i.onerror = () => { URL.revokeObjectURL(u); no(new Error('unreadable')); };
+    i.src = u;
+  });
+}
+function makeCanvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
+
+/* Any PNG size is accepted and scaled to 1200x1800. For strips, a single 2x6 design is copied to both sides. */
+async function buildTemplate(layout, rec) {
+  const img = await loadImage(new Blob([rec.data], { type: 'image/png' }));
+  const c = makeCanvas(W, H), g = c.getContext('2d'), ratio = img.naturalWidth / img.naturalHeight;
+  g.imageSmoothingQuality = 'high';
+  const single = layout === 'C' && ratio < 0.5;
+  if (single) { g.drawImage(img, 0, 0, 600, H); g.drawImage(img, 600, 0, 600, H); }
+  else g.drawImage(img, 0, 0, W, H);
+  return { name: rec.name, canvas: c, stretched: Math.abs(ratio / (single ? 1 / 3 : 2 / 3) - 1) > 0.02 };
+}
+
+/* ================= Finding the see-through windows in a template ================= */
+function findWindows(layout) {
+  const t = templates[layout]; if (!t) return [];
+  const w = 300, h = 450, c = makeCanvas(w, h), g = c.getContext('2d', { willReadFrequently: true });
+  g.drawImage(t.canvas, 0, 0, w, h);
+  const d = g.getImageData(0, 0, w, h).data, limit = layout === 'C' ? w / 2 : w;
+  const seen = new Uint8Array(w * h), found = [];
+  const open = i => d[i * 4 + 3] < 200;
+  for (let start = 0; start < w * h; start++) {
+    if (seen[start] || start % w >= limit || !open(start)) continue;
+    let area = 0, x0 = w, y0 = h, x1 = 0, y1 = 0; const stack = [start]; seen[start] = 1;
+    while (stack.length) {
+      const i = stack.pop(), x = i % w, y = (i - x) / w; area++;
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      const push = n => { if (!seen[n] && open(n)) { seen[n] = 1; stack.push(n); } };
+      if (x > 0) push(i - 1); if (x < limit - 1) push(i + 1); if (y > 0) push(i - w); if (y < h - 1) push(i + w);
+    }
+    if (area > w * h * 0.01) found.push({ area, x: x0 * 4, y: y0 * 4, w: (x1 - x0 + 1) * 4, h: (y1 - y0 + 1) * 4 });
+  }
+  return found;
+}
+/* Returns true when every photo got a window. Photos sit 8px under the frame edge so no gap shows. */
+function fitToWindows(layout) {
+  const need = cfg.slots[layout].length, pad = 8;
+  let f = findWindows(layout).sort((a, b) => b.area - a.area);
+  if (f.length < need) return false;
+  if (layout === 'A') {
+    const x = Math.min(...f.map(a => a.x)), y = Math.min(...f.map(a => a.y));
+    f = [{ x, y, w: Math.max(...f.map(a => a.x + a.w)) - x, h: Math.max(...f.map(a => a.y + a.h)) - y }];
+  }
+  f = f.slice(0, need).sort((a, b) => a.y - b.y);
+  if (layout === 'B') f = [...f.slice(0, 2).sort((a, b) => a.x - b.x), ...f.slice(2).sort((a, b) => a.x - b.x)];
+  cfg.slots[layout] = f.map(a => s(a.x - pad, a.y - pad, a.w + pad * 2, a.h + pad * 2));
+  return true;
+}
+
+/* ================= Compositing ================= */
+function drawCover(g, src, r) {
+  const k = Math.max(r.w / src.width, r.h / src.height), sw = r.w / k, sh = r.h / k;
+  g.drawImage(src, (src.width - sw) / 2, (src.height - sh) / 2, sw, sh, r.x, r.y, r.w, r.h);
+}
+const swatches = ['#5fa3a6', '#e79a72', '#8d8fc4', '#c9a742'];
+function drawPlaceholder(g, i, r) {
+  g.fillStyle = swatches[i]; g.fillRect(r.x, r.y, r.w, r.h);
+  g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.font = `800 ${Math.max(40, Math.min(r.w, r.h) * 0.4)}px ui-rounded, system-ui, sans-serif`;
+  g.fillText(i + 1, r.x + r.w / 2, r.y + r.h / 2);
+}
+function compose(g, shots) {                     // shots omitted = numbered placeholders
+  g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.imageSmoothingQuality = 'high';
+  for (const off of cfg.layout === 'C' ? [0, 600] : [0]) {
+    g.save(); g.beginPath(); g.rect(off, 0, cfg.layout === 'C' ? 600 : W, H); g.clip(); g.translate(off, 0);
+    slots().forEach((r, i) => shots ? drawCover(g, shots[i], r) : drawPlaceholder(g, i, r));
+    g.restore();
+  }
+  const t = templates[cfg.layout]; if (t) g.drawImage(t.canvas, 0, 0);
+}
+const toBlob = c => new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('canvas')), 'image/jpeg', 0.95));
+
+/* ================= Camera ================= */
+const video = $('video'); let stream = null, starting = false;
+function cameraProblem(title, text) { $('camTitle').textContent = title; $('camText').textContent = text; $('camError').hidden = false; }
+async function startCamera() {
+  if (starting) return;
+  if (!navigator.mediaDevices?.getUserMedia)
+    return cameraProblem('This page needs a secure address', 'Safari only allows the camera on an https:// address. Open the booth from its GitHub Pages or Netlify link.');
+  starting = true;
+  try {
+    stream?.getTracks().forEach(t => t.stop());
+    stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: 'user', width: { ideal: 1920 }, height: { ideal: 1080 } } });
+    stream.getVideoTracks()[0].addEventListener('ended', () => { if (!document.hidden) startCamera(); });
+    video.srcObject = stream; await video.play().catch(() => {});
+    $('camError').hidden = true; layoutView();
+  } catch (e) {
+    if (e.name === 'NotAllowedError') cameraProblem('Camera access is off', 'Tap the button below and choose Allow. If nothing appears, open the iPad\'s Settings, go to Safari, then Camera, and choose Allow. Then reload this page.');
+    else if (e.name === 'NotFoundError') cameraProblem('No camera found', 'This device does not have a camera the booth can use.');
+    else cameraProblem('The camera did not start', 'Another app may be using it. Close other camera apps, then try again.');
+  } finally { starting = false; }
+}
+const cameraLive = () => video.readyState >= 2 && video.videoWidth > 0 && stream?.getVideoTracks()[0]?.readyState === 'live';
+
+/* The frame on screen shows exactly the area that will be printed for the current photo. */
+let current = 0;
+function cropFor(r) {
+  const vw = video.videoWidth, vh = video.videoHeight, a = r.w / r.h, w = Math.min(vw, vh * a);
+  return { w, h: w / a, x: (vw - w) / 2, y: (vh - w / a) / 2 };
+}
+function layoutView() {
+  if (!video.videoWidth) return;
+  const sw = innerWidth, sh = innerHeight, vw = video.videoWidth, vh = video.videoHeight, r = slots()[current], c = cropFor(r);
+  const k = Math.min(Math.max(sw / vw, sh / vh), sw / c.w, sh / c.h);
+  Object.assign(video.style, { width: vw * k + 'px', height: vh * k + 'px', left: (sw - vw * k) / 2 + 'px', top: (sh - vh * k) / 2 + 'px' });
+  Object.assign($('frame').style, { width: c.w * k + 'px', height: c.h * k + 'px', left: (sw - c.w * k) / 2 + 'px', top: (sh - c.h * k) / 2 + 'px' });
+  const o = $('overlayView'), t = templates[cfg.layout];
+  o.width = r.w; o.height = r.h;
+  if (t) o.getContext('2d').drawImage(t.canvas, -r.x, -r.y);
+}
+function grab(r) {
+  const c = cropFor(r), out = makeCanvas(Math.round(c.w), Math.round(c.h)), g = out.getContext('2d');
+  if (cfg.mirror) { g.translate(out.width, 0); g.scale(-1, 1); }
+  g.drawImage(video, c.x, c.y, c.w, c.h, 0, 0, out.width, out.height);
+  return out;
+}
+
+/* ================= A guest's session ================= */
+let session = 0, file = null, url = '';
+function idle() {
+  session++; current = 0;
+  const n = slots().length;
+  $('caption').textContent = n > 1 ? `${n} photos` : '1 photo';
+  $('startBtn').hidden = $('gear').hidden = false;
+  $('cancelBtn').hidden = $('thumbs').hidden = $('count').hidden = $('result').hidden = true;
+  $('flash').classList.remove('on');
+  layoutView();
+}
+async function shoot() {
+  if (!cameraLive()) return startCamera();
+  const me = ++session, stopped = () => me !== session, list = slots(), shots = [];
+  $('startBtn').hidden = $('gear').hidden = true; $('cancelBtn').hidden = false;
+  $('thumbs').replaceChildren(...list.map(() => document.createElement('div')));
+  $('thumbs').hidden = list.length < 2;
+  try {
+    for (let i = 0; i < list.length; i++) {
+      current = i; layoutView();
+      [...$('thumbs').children].forEach((d, j) => d.classList.toggle('now', j === i));
+      $('caption').textContent = list.length > 1 ? `Photo ${i + 1} of ${list.length}` : 'Look at the camera';
+      const el = $('count');
+      for (let n = cfg.count; n > 0; n--) {
+        el.textContent = n; el.hidden = false; el.classList.remove('tick'); void el.offsetWidth; el.classList.add('tick');
+        await sleep(1000); if (stopped()) return;
+      }
+      el.hidden = true;
+      $('flash').classList.add('on'); await sleep(130);      // the white screen also lights faces
+      if (stopped()) return;
+      if (!cameraLive()) throw new Error('camera');
+      const shot = grab(list[i]); shots.push(shot);
+      const small = makeCanvas(168, 168); drawCover(small.getContext('2d'), shot, s(0, 0, 168, 168));
+      $('thumbs').children[i].replaceChildren(small);
+      await sleep(70); $('flash').classList.remove('on');
+      await sleep(i < list.length - 1 ? 1100 : 500); if (stopped()) return;
+    }
+    const sheet = makeCanvas(W, H); compose(sheet.getContext('2d'), shots);
+    const blob = await toBlob(sheet);
+    [sheet, ...shots].forEach(c => { c.width = 0; });         // hand memory back to iPadOS
+    if (stopped()) return;
+    const stamp = new Date().toLocaleString('sv').replace(/\D/g, '');
+    file = new File([blob], `photobooth-${stamp}.jpg`, { type: 'image/jpeg' });
+    if (url) URL.revokeObjectURL(url);
+    url = URL.createObjectURL(blob);
+    $('resultImg').src = url; await loadSheet(url);
+    if (stopped()) return;
+    $('resultImg').classList.add('eject'); $('result').hidden = false;
+    setTimeout(() => $('resultImg').classList.remove('eject'), 1100);   // or it would replay after printing
+  } catch (e) {
+    console.error(e);
+    if (!stopped()) { idle(); toast('The camera stopped for a moment. Tap Start to try again.'); startCamera(); }
+  }
+}
+async function loadSheet(src) { $('sheetImg').src = src; await $('sheetImg').decode().catch(() => {}); }
+
+function applyPaper() {
+  const post = cfg.paper === 'postcard';
+  $('pageRule').textContent = post ? '@page { size: 100mm 148mm; margin: 0; }' : '';
+  document.documentElement.style.setProperty('--sheet-ratio', post ? '1000 / 1477' : '1000 / 1497');
+  document.documentElement.style.setProperty('--print-zoom', cfg.zoom / 100);
+}
+$('printBtn').onclick = () => {
+  $('printBtn').disabled = true; setTimeout(() => { $('printBtn').disabled = false; }, 2500);   // stops double taps
+  window.print();
+};
+/* Web pages cannot write to Photos directly. On iPad the share sheet's "Save Image" does it. */
+$('saveBtn').onclick = async () => {
+  if (navigator.canShare?.({ files: [file] })) {
+    try { return await navigator.share({ files: [file] }); }
+    catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a'); a.href = url; a.download = file.name; document.body.append(a); a.click(); a.remove();
+};
+$('doneBtn').onclick = idle;
+$('startBtn').onclick = shoot;
+$('cancelBtn').onclick = idle;
+$('camRetry').onclick = startCamera;
+
+/* ================= PIN ================= */
+let typed = '';
+const dots = () => { $('pinDots').textContent = '●'.repeat(typed.length) + '○'.repeat(4 - typed.length); };
+[...'123456789', 'Cancel', '0', 'Delete'].forEach(k => {
+  const b = document.createElement('button'); b.textContent = k; if (k.length > 1) b.className = 'word';
+  b.onclick = () => {
+    if (k === 'Cancel') { $('pin').hidden = true; return; }
+    typed = k === 'Delete' ? typed.slice(0, -1) : (typed + k).slice(0, 4); dots();
+    if (typed.length < 4) return;
+    if (typed === cfg.pin) { $('pin').hidden = true; openSettings(); }
+    else { typed = ''; const c = $('pinCard'); c.classList.remove('shake'); void c.offsetWidth; c.classList.add('shake'); setTimeout(dots, 250); }
+  };
+  $('pinPad').append(b);
+});
+$('gear').onclick = () => { if (!cfg.pin) return openSettings(); typed = ''; dots(); $('pin').hidden = false; };
+
+/* ================= Settings screen ================= */
+let sel = 0;
+const axes = [['x', 'Left'], ['y', 'Top'], ['w', 'Width'], ['h', 'Height']];
+const range = a => {
+  const w = cfg.layout === 'C' ? 600 : W;
+  return { x: [-200, w], y: [-200, H], w: [60, w + 400], h: [60, H + 400] }[a];
+};
+function setAxis(a, v) {
+  const [lo, hi] = range(a); slots()[sel][a] = Math.round(Math.min(hi, Math.max(lo, v)));
+  save(); syncSliders(); drawProof();
+}
+axes.forEach(([a, label]) => {
+  const d = document.createElement('div'); d.className = 'slide';
+  d.innerHTML = `<span>${label}</span><button aria-label="${label} less">−</button><input type="range" step="1" aria-label="${label}" id="r-${a}"><button aria-label="${label} more">+</button><output id="o-${a}"></output>`;
+  const [minus, plus] = d.querySelectorAll('button');
+  minus.onclick = () => setAxis(a, slots()[sel][a] - 2); plus.onclick = () => setAxis(a, slots()[sel][a] + 2);
+  d.querySelector('input').oninput = e => setAxis(a, +e.target.value);
+  $('sliders').append(d);
+});
+function syncSliders() {
+  for (const [a] of axes) { const i = $('r-' + a); [i.min, i.max] = range(a); i.value = slots()[sel][a]; $('o-' + a).textContent = slots()[sel][a]; }
+}
+const sheetCv = makeCanvas(W, H);
+function drawProof() {
+  compose(sheetCv.getContext('2d'));
+  const g = $('proofCv').getContext('2d'), r = slots()[sel];
+  g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(sheetCv, 0, 0, 600, 900); g.scale(0.5, 0.5);
+  g.lineWidth = 8; g.strokeStyle = '#ffc43a'; g.strokeRect(r.x, r.y, r.w, r.h);
+  if (cfg.layout === 'C') { g.lineWidth = 3; g.strokeStyle = '#10292c'; g.setLineDash([24, 16]); g.beginPath(); g.moveTo(600, 0); g.lineTo(600, H); g.stroke(); g.setLineDash([]); }
+}
+function refresh() {
+  sel = Math.min(sel, slots().length - 1);
+  $('layoutPick').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.l === cfg.layout));
+  $('slotPick').replaceChildren(...slots().map((_, i) => {
+    const b = document.createElement('button'); b.textContent = `Photo ${i + 1}`; b.setAttribute('aria-pressed', i === sel);
+    b.onclick = () => { sel = i; refresh(); }; return b;
+  }));
+  $('slotPick').hidden = $('sameSize').hidden = slots().length < 2;
+  const t = templates[cfg.layout];
+  $('tplInfo').textContent = t ? `Using ${t.name}. It stays on this iPad until you remove it.`
+    : cfg.layout === 'C' ? 'No template yet. Use a transparent PNG at 1200 × 1800 px, or a single strip at 600 × 1800 px to repeat on both sides.'
+    : 'No template yet. Use a transparent PNG at 1200 × 1800 px.';
+  $('tplPick').textContent = t ? 'Replace PNG' : 'Choose PNG';
+  $('tplRemove').hidden = $('autoFit').hidden = !t;
+  $('setCount').value = cfg.count; $('setMirror').checked = cfg.mirror; $('setPaper').value = cfg.paper;
+  $('setZoom').value = cfg.zoom; $('zoomOut').textContent = cfg.zoom + '%'; $('setPin').value = cfg.pin; $('setColor').value = cfg.color;
+  syncSliders(); drawProof();
+}
+function openSettings() { sel = 0; $('settings').hidden = false; refresh(); }
+$('closeSettings').onclick = () => {
+  const p = $('setPin').value; if (p && p.length < 4) return toast('The PIN needs 4 digits, or leave it empty.');
+  $('settings').hidden = true; idle();
+};
+$('layoutPick').onclick = e => { const b = e.target.closest('button'); if (b) { cfg.layout = b.dataset.l; sel = 0; save(); refresh(); } };
+$('tplPick').onclick = () => $('tplFile').click();
+$('tplFile').onchange = async e => {
+  const f = e.target.files[0], layout = cfg.layout; e.target.value = ''; if (!f) return;
+  let rec, t;
+  try { rec = { name: f.name, data: await f.arrayBuffer() }; t = await buildTemplate(layout, rec); }
+  catch { return toast('That file could not be opened. Choose a PNG image.'); }
+  const old = templates[layout]; templates[layout] = t;
+  if (!findWindows(layout).length) {
+    templates[layout] = old;
+    return toast('This image has no see-through area, so it would cover the photos. Export it as a PNG with a transparent background, and pick it from Files if Photos flattened it.');
+  }
+  let msg = 'Template added.';
+  if (layout !== 'A') msg = fitToWindows(layout) ? 'Template added, and the photos were fitted to its windows.' : 'Template added. Line the photos up with the sliders.';
+  if (t.stretched) msg += ' Its shape is not 4 × 6, so it was stretched to fit.';
+  save(); refresh();
+  try { await store('readwrite', o => o.put(rec, layout)); }
+  catch { msg = 'The template works now but could not be stored, so it will be gone after a reload.'; }
+  toast(msg);
+};
+$('tplRemove').onclick = async () => { const l = cfg.layout; templates[l] = null; refresh(); await store('readwrite', o => o.delete(l)).catch(() => {}); };
+$('autoFit').onclick = () => {
+  if (fitToWindows(cfg.layout)) { save(); refresh(); toast('Photos fitted to the template windows.'); }
+  else toast(`Found ${findWindows(cfg.layout).length} separate windows, but this layout needs ${slots().length}. Use the sliders instead.`);
+};
+$('resetSlots').onclick = () => { cfg.slots[cfg.layout] = defaultSlots()[cfg.layout]; save(); refresh(); };
+$('sameSize').onclick = () => { const { w, h } = slots()[sel]; slots().forEach(r => Object.assign(r, { w, h })); save(); drawProof(); };
+$('setCount').onchange = e => { cfg.count = +e.target.value; save(); };
+$('setMirror').onchange = e => { cfg.mirror = e.target.checked; save(); };
+$('setPaper').onchange = e => { cfg.paper = e.target.value; save(); applyPaper(); };
+const setZoom = v => { cfg.zoom = Math.min(106, Math.max(90, v)); save(); applyPaper(); $('setZoom').value = cfg.zoom; $('zoomOut').textContent = cfg.zoom + '%'; };
+$('setZoom').oninput = e => setZoom(+e.target.value);
+document.querySelectorAll('[data-z]').forEach(b => { b.onclick = () => setZoom(cfg.zoom + +b.dataset.z); });
+$('setPin').oninput = e => { const v = e.target.value = e.target.value.replace(/\D/g, ''); if (v.length === 4 || !v) { cfg.pin = v; save(); } };
+$('setColor').oninput = e => { cfg.color = e.target.value; save(); applyColor(); };
+function applyColor() { document.documentElement.style.setProperty('--curtain', cfg.color); }
+$('testPrint').onclick = async () => {
+  compose(sheetCv.getContext('2d')); await loadSheet(sheetCv.toDataURL('image/jpeg', 0.95)); window.print();
+};
+
+/* Drag photos on the proof */
+let drag = null; const proof = $('proofCv');
+const point = e => { const b = proof.getBoundingClientRect(); return { x: (e.clientX - b.left) / b.width * W, y: (e.clientY - b.top) / b.height * H }; };
+proof.onpointerdown = e => {
+  const p = point(e); if (cfg.layout === 'C' && p.x >= 600) p.x -= 600;
+  const i = slots().findIndex(r => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h);
+  if (i < 0) return;
+  sel = i; refresh(); proof.setPointerCapture(e.pointerId);
+  const q = point(e); drag = { x: q.x - slots()[i].x, y: q.y - slots()[i].y };
+};
+proof.onpointermove = e => { if (!drag) return; const p = point(e); setAxis('x', p.x - drag.x); setAxis('y', p.y - drag.y); };
+proof.onpointerup = proof.onpointercancel = () => { drag = null; };
+
+/* ================= Housekeeping ================= */
+let toastTimer;
+function toast(m) { $('toast').textContent = m; $('toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('toast').hidden = true; }, 6000); }
+async function stayAwake() { try { await navigator.wakeLock?.request('screen'); } catch {} }
+addEventListener('resize', layoutView);
+video.addEventListener('resize', layoutView);
+video.addEventListener('loadedmetadata', layoutView);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  stayAwake();
+  if (stream && !cameraLive()) startCamera(); else video.play().catch(() => {});
+});
+document.addEventListener('gesturestart', e => e.preventDefault());
+document.addEventListener('contextmenu', e => { if (e.target.id !== 'resultImg') e.preventDefault(); });
+
+(async () => {
+  applyColor(); applyPaper(); idle(); startCamera(); stayAwake();
+  navigator.storage?.persist?.().catch(() => {});
+  for (const l of ['A', 'B', 'C']) {
+    try { const rec = await store('readonly', o => o.get(l)); if (rec) templates[l] = await buildTemplate(l, rec); }
+    catch (e) { console.warn('Template not loaded', l, e); }
+  }
+  layoutView(); if (!$('settings').hidden) refresh();
+})();
+</script>
+</body>
+</html>
